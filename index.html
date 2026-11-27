@@ -269,6 +269,9 @@ let entries = saved.date === todayKey() ? saved.list : [];
 let queue = load('queue', []);
 let lastError = '';
 let online = false;
+// Naik setiap ada perubahan lokal (simpan, hapus, POST sukses). Dipakai pull() untuk
+// membuang respons yang sudah basi, agar entri baru tidak hilang sesaat dari pohon.
+let mutSeq = 0;
 const persistEntries = () => store('entries', { date: todayKey(), list: entries });
 const persistQueue = () => store('queue', queue);
 
@@ -495,7 +498,7 @@ $('saveBtn').onclick = () => {
     id: uid(), waktu: new Date().toISOString(), nama, sekolah,
     karakter: `${state.char.e} ${state.char.l}`, usia: state.age, perangkat: deviceId
   };
-  entries.push(entry); persistEntries();
+  entries.push(entry); persistEntries(); mutSeq++;
   queue.push({ action: 'add', ...entry }); persistQueue();
   flush();
   celebrate(entry);
@@ -547,15 +550,17 @@ async function flush() {
     while (queue.length) {
       const ok = await post(queue[0]);
       if (!ok) break;
-      queue.shift(); persistQueue();
+      queue.shift(); persistQueue(); mutSeq++;
     }
   } finally { flushing = false; updateSync(); }
 }
 async function pull() {
   if (!cfg.url) return;
+  const seq = mutSeq;
   try {
     const r = await fetch(`${cfg.url}?token=${encodeURIComponent(cfg.token)}&t=${Date.now()}`);
     const j = await r.json();
+    if (seq !== mutSeq) { updateSync(); return; }   // ada perubahan lokal selama menunggu: respons ini basi
     if (!j.ok) { lastError = j.error === 'token' ? 'Token salah' : 'Gagal mengambil data'; updateSync(); return; }
     online = true; if (lastError === 'Tidak ada koneksi') lastError = '';
     const pendingDel = new Set(queue.filter(q => q.action === 'delete').map(q => q.id));
@@ -566,7 +571,11 @@ async function pull() {
     const changed = list.map(x => x.id).join() !== entries.map(x => x.id).join();
     entries = list; persistEntries();
     if (changed && $('home').classList.contains('active')) renderTree();
-  } catch (e) { online = false; lastError = 'Tidak ada koneksi'; }
+  } catch (e) {
+    online = false;
+    // Respons bukan JSON (mis. Apps Script belum di-deploy ulang / URL salah) → tampilkan penyebabnya
+    lastError = e instanceof SyntaxError ? 'Sheet tidak membalas: cek deploy Apps Script' : 'Tidak ada koneksi';
+  }
   updateSync();
 }
 function updateSync() {
@@ -605,7 +614,7 @@ $('recent').onclick = ev => {
   const id = b.dataset.del;
   const e = entries.find(x => x.id === id);
   if (!e || !confirm(`Hapus "${e.nama}" dari daftar?`)) return;
-  entries = entries.filter(x => x.id !== id); persistEntries();
+  entries = entries.filter(x => x.id !== id); persistEntries(); mutSeq++;
   const qi = queue.findIndex(q => q.action === 'add' && q.id === id);
   if (qi >= 0) queue.splice(qi, 1); else queue.push({ action: 'delete', id });
   persistQueue(); flush(); renderRecent(); renderTree();
