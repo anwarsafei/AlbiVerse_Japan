@@ -566,6 +566,9 @@ async function pull() {
     const pendingDel = new Set(queue.filter(q => q.action === 'delete').map(q => q.id));
     const map = new Map();
     j.data.forEach(d => { if (!pendingDel.has(d.id)) map.set(d.id, d); });
+    // Jangan buang entri lokal yang belum terlihat di respons Sheet (mis. baris
+    // belum terbaca/terfilter). Pohon tidak lagi reset ketika Sheet tidak lengkap.
+    entries.forEach(e => { if (!map.has(e.id) && !pendingDel.has(e.id)) map.set(e.id, e); });
     queue.filter(q => q.action === 'add').forEach(a => map.set(a.id, a));
     const list = [...map.values()].sort((a, b) => String(a.waktu).localeCompare(String(b.waktu)));
     const changed = list.map(x => x.id).join() !== entries.map(x => x.id).join();
